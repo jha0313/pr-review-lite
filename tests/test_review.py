@@ -20,8 +20,12 @@ PAYMENT_FILE = {
     "patch": "@@ -6 +6 @@\n-    if old:\n+    if new:",
 }
 UI_FILE = {**PAYMENT_FILE, "filename": "static/button.css"}
-MODEL_REVIEW = {"intent": "Allow smaller orders", "architecture": "Changes checkout",
-                "comments": [{"path": PAYMENT_FILE["filename"], "line": 6, "body": "Check equality."}]}
+GOOD = {"grade": "green", "reason_ko": "변경과 맞아요.", "reason_en": "Matches the change."}
+MODEL_REVIEW = {
+    "intent": "Allow smaller orders", "architecture": "Changes checkout",
+    "assessments": dict.fromkeys(("intent", "architecture", "tests"), GOOD),
+    "comments": [{"path": PAYMENT_FILE["filename"], "line": 6, "body": "Check equality.", "severity": "blocking"}],
+}
 PR = {
     "number": 2, "title": "Payment change", "body": "Allow smaller orders",
     "state": "open", "draft": False, "changed_files": 1, "labels": [],
@@ -71,10 +75,24 @@ class ReviewTests(unittest.TestCase):
         entry = MODEL_REVIEW["comments"][0]
         result = review.validate_review(
             {**MODEL_REVIEW, "comments": [
-                {**entry, "line": 7}, {**entry, "path": "other.py"}, entry, entry,
+                {**entry, "line": 7, "severity": "minor"},
+                {**entry, "path": "other.py", "severity": "suggestion"},
+                {**entry, "severity": "minor"}, entry, entry,
             ]}, [PAYMENT_FILE],
         )
         self.assertEqual(result["comments"], [entry])
+        unanchored = review.validate_review({**MODEL_REVIEW, "comments": [{**entry, "line": 7}]}, [PAYMENT_FILE])
+        self.assertEqual(unanchored["comments"], [])
+        self.assertEqual(unanchored["unanchored_blockers"], [entry["body"]])
+        self.assertIn("🔴 RED · 8/100 · 머지 보류",
+                      review.review_md(review.score([UI_FILE]), unanchored, "Example", "passed"))
+
+    def test_legacy_example_can_still_be_read(self):
+        legacy = {key: MODEL_REVIEW[key] for key in ("intent", "architecture")}
+        legacy["comments"] = [{k: v for k, v in MODEL_REVIEW["comments"][0].items() if k != "severity"}]
+        self.assertEqual(review.validate_review(legacy, [PAYMENT_FILE], allow_legacy=True), legacy)
+        with self.assertRaises(KeyError):
+            review.validate_review(legacy, [PAYMENT_FILE])
 
     def test_model_request_uses_structured_results_without_tools(self):
         message = {"type": "message", "content": [
@@ -88,6 +106,46 @@ class ReviewTests(unittest.TestCase):
         self.assertFalse(payload["store"])
         self.assertNotIn("tools", payload)
         self.assertEqual(payload["text"]["format"]["type"], "json_schema")
+        properties = payload["text"]["format"]["schema"]["properties"]
+        self.assertEqual(properties["assessments"]["properties"]["tests"]["properties"]["grade"]["enum"],
+                         ["green", "orange", "red"])
+        self.assertEqual(properties["comments"]["items"]["properties"]["severity"]["enum"],
+                         ["blocking", "suggestion", "minor"])
+
+    def test_comment_headline_table_and_details(self):
+        minor = {**MODEL_REVIEW, "comments": [{**MODEL_REVIEW["comments"][0], "severity": "minor"}]}
+        low = review.score([UI_FILE])
+        shown = review.review_md(low, minor, "Example", "passed")
+        self.assertTrue(shown.startswith("**🟢 GREEN · 8/100 · 머지해도 돼요(사소한 지적 1개는 코멘트로 남김)"))
+        for label in ("Risk", "Intent", "Architecture", "Tests", "Findings"):
+            self.assertIn(f"{label} |", shown)
+        self.assertLess(shown.index("Findings |"), shown.index("<details>"))
+        assessment = {**GOOD, "grade": "orange", "reason_en": "Needs | <review>"}
+        orange = {**minor, "assessments": {**minor["assessments"], "intent": assessment}}
+        shown = review.review_md(low, orange, "Example", "passed")
+        self.assertTrue(shown.startswith("**🟠 ORANGE · 8/100 · 머지해도 돼요"))
+        self.assertIn(r"Needs \| &lt;review&gt;", shown)
+        self.assertIn("🔴 RED · 8/100 · 머지 보류", review.review_md(low, MODEL_REVIEW, "Example", "passed"))
+        self.assertIn("🔴 RED · 72/100 · 머지 보류", review.review_md(review.score([PAYMENT_FILE]), minor, "Example", "passed"))
+
+    def test_risk_only_table_uses_live_ci_for_readiness(self):
+        for ci, headline in (("passed", "머지해도 돼요"), ("pending", "CI 대기"),
+                             ("failed", "CI 미통과"), ("unknown", "CI 미확인")):
+            with self.subTest(ci=ci):
+                shown = review.review_md(review.score([UI_FILE]), None, "No key", ci)
+                self.assertTrue(shown.startswith(f"**🟢 GREEN · 8/100 · {headline}"))
+                self.assertEqual(shown.count("Not assessed"), 4)
+                self.assertNotIn("<details>", shown)
+
+    def test_ci_status_requires_success_and_no_pending_or_failed_check(self):
+        success = {"status": "completed", "conclusion": "success"}
+        cases = [([], "pending", 0, "unknown"), ([], "success", 1, "passed"),
+                 ([success], "pending", 0, "passed"), ([success, {"status": "queued"}], "pending", 0, "pending"),
+                 ([success], "failure", 1, "failed"),
+                 ([{"status": "completed", "conclusion": "skipped"}], "pending", 0, "unknown")]
+        for checks, state, count, expected in cases:
+            with self.subTest(expected=expected), patch.object(review, "gh", side_effect=[checks, {"state": state, "total_count": count}]):
+                self.assertEqual(review.ci_status("demo/store", "head"), expected)
 
     def test_ranked_report_covers_all_prs(self):
         report = review.report([{**PR, "number": 1, "files": [UI_FILE]}, PR])
@@ -140,6 +198,7 @@ class ReviewTests(unittest.TestCase):
         with (patch.object(review, "gh", side_effect=api),
               patch.dict(review.os.environ, {"PR_REVIEW_OPENAI_API_KEY": "fixture"}),
               patch.object(review, "codex", return_value=MODEL_REVIEW) as model,
+              patch.object(review, "ci_status", return_value="passed"),
               contextlib.redirect_stdout(io.StringIO())):
             for _ in range(2):
                 review.github_review("demo/store", 2, "head", post=True)
@@ -151,11 +210,37 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(posted["commit_id"], "head")
         self.assertEqual(posted["comments"][0]["side"], "RIGHT")
         self.assertEqual(posted["comments"][0]["line"], 6)
+        self.assertIn("🔴 막음 / Blocking", posted["comments"][0]["body"])
+        self.assertNotIn("severity", posted["comments"][0])
+        self.assertIn("🔴 RED · 72/100 · 머지 보류", posted["body"])
+
+    def test_opt_in_merge_requires_passing_ci_and_non_red_overall(self):
+        regular = {**UI_FILE, "filename": "store/orders.py"}
+        cases = [(UI_FILE, ["passed", "passed"], True), (regular, ["passed", "passed"], True),
+                 (regular, ["passed", "pending"], False), (regular, ["failed"], False),
+                 (PAYMENT_FILE, ["passed"], False)]
+        for file, statuses, should_merge in cases:
+            def api(endpoint, *, method="GET", data=None, **_):
+                if endpoint.endswith("/merge"):
+                    self.assertEqual(method, "PUT")
+                    self.assertEqual(data, {"sha": "head"})
+                    return {"merged": True}
+                return [] if "/reviews?" in endpoint else PR
+
+            with (self.subTest(file=file["filename"], statuses=statuses),
+                  patch.object(review, "gh", side_effect=api) as gh,
+                  patch.object(review, "read_files", return_value=[file]),
+                  patch.object(review, "ci_status", side_effect=statuses),
+                  patch.object(review, "update_label"), patch.dict(review.os.environ, clear=True),
+                  contextlib.redirect_stdout(io.StringIO())):
+                review.github_review("demo/store", 2, "head", post=True, merge_if_ready=True)
+            self.assertEqual(any(call.kwargs.get("method") == "PUT" for call in gh.call_args_list), should_merge)
 
     def test_github_stale_head_never_posts(self):
         responses = [PR, [], {**PR, "head": {"sha": "fresh"}}]
         with (patch.object(review, "gh", side_effect=responses) as api,
               patch.object(review, "read_files", return_value=[PAYMENT_FILE]),
+              patch.object(review, "ci_status", return_value="passed"),
               patch.dict(review.os.environ, clear=True),
               contextlib.redirect_stdout(io.StringIO())):
             review.github_review("demo/store", 2, "head", post=True)
@@ -189,7 +274,9 @@ class ReviewTests(unittest.TestCase):
                 data = json.loads((out / f"pr-{slug}.json").read_text())
                 self.assertEqual(data["risk"]["score"], score)
                 self.assertEqual(len(data["review"]["comments"]), 1)
-                self.assertIn("예시 출력", (out / f"pr-{slug}.md").read_text())
+                markdown = (out / f"pr-{slug}.md").read_text()
+                self.assertIn("예시 출력", markdown)
+                self.assertIn("머지해도 돼요" if slug == "ui" else "머지 보류", markdown)
                 document = Document()
                 document.feed((out / f"pr-{slug}.html").read_text())
                 self.assertEqual(document.network_sources, [])

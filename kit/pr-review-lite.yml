@@ -4,8 +4,10 @@ on:
     types: [opened, reopened, synchronize, ready_for_review, edited]
 
 permissions:
+  checks: read
   contents: read
   pull-requests: write
+  statuses: read
 
 concurrency:
   group: pr-review-lite-${{ github.event.pull_request.number }}

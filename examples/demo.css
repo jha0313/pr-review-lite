@@ -50,7 +50,12 @@ body:has(#files:target) .tabs a:last-child,body:has([id^="inline-"]:target) .tab
 .panel-head h2,.panel-head h3 { font-size:.98rem; font-weight:700 }
 .panel-body { padding:.72rem .95rem }
 .review-grid { display:grid; gap:.55rem }
-.review-grid h3 { font-size:.83rem; color:var(--text-secondary); margin-bottom:.12rem }
+.review-table-wrap { overflow:auto }
+.review-table { width:100%; border-collapse:collapse; font-size:.85rem; text-align:left }
+.review-table :is(th,td) { padding:.42rem .5rem; vertical-align:top; border-bottom:1px solid var(--border) }
+.review-table td:nth-child(2) { white-space:nowrap }
+.review-grid summary { cursor:pointer }
+.review-grid details p { margin-top:.35rem }
 .avatar { display:inline-grid; place-content:center; width:1.4rem; height:1.4rem; border-radius:.35rem; background:var(--accent-secondary); color:var(--bg); font:800 .8rem/1 var(--mono) }
 .source { color:var(--warning) }
 .summary-link { font-size:.85rem }
@@ -92,7 +97,7 @@ body:has(#files:target) .tabs a:last-child,body:has([id^="inline-"]:target) .tab
 .comment-container { width:100cqi; max-width:100% }
 @media (max-width:760px) {
   .wrap { padding-inline:1rem }
-  .layout { grid-template-columns:minmax(0,1fr); grid-template-areas:"side" "content"; gap:.9rem }
+  .layout { grid-template-columns:minmax(0,1fr); grid-template-areas:"content" "side"; gap:.9rem }
   .sidebar { gap:.5rem }
   .output-links { display:flex; flex-wrap:wrap; gap:1rem }
 }

@@ -37,6 +37,14 @@ python3 "$TARGET/.github/pr-review-lite/review.py" local out/demo/tiny-store \
 2. 대상 저장소에서 설치된 두 파일을 커밋하고 기본 브랜치에 반영해요.
 3. 기본 브랜치를 대상으로 리뷰 준비가 된 PR을 열거나 업데이트하면 Actions가 `risk:low`, `risk:medium`, `risk:high` 중 하나를 붙이고 리뷰를 남겨요. 기존 PR에도 다시 열기, 새 커밋, 설명 수정 등 지원하는 이벤트가 필요해요.
 
+리뷰 첫 줄에서 전체 신호와 위험 점수를 확인해요. 위험, 의도, 아키텍처, 테스트, 인라인 지적 중 가장 높은 신호가 전체 판정이에요. 인라인은 🔴 막음(버그·보안·데이터 손실), 🟠 고치면 좋음, ⚪ 사소로 표시해요. **현재 PR 커밋의 CI가 통과하고 전체 판정이 🟢 또는 🟠이면 머지해도 돼요.** 키가 없어도 같은 표에 위험 점수와 CI를 보여줘요.
+
+CI를 마친 뒤 자동으로 머지하려면 쓰기 권한이 있는 환경에서 아래 명령을 실행해요. `OWNER/REPO`, `PR_NUMBER`, `HEAD_SHA`를 실제 값으로 바꿔요. 리뷰를 남긴 뒤 현재 커밋의 GitHub 체크와 상태를 다시 확인하고, 기준을 만족하면 GitHub에 머지를 요청해요. 진행 중인 체크가 있거나 성공한 체크를 확인할 수 없으면 대기해요.
+
+```sh
+python3 kit/review.py github OWNER/REPO PR_NUMBER --head HEAD_SHA --post --merge-if-ready
+```
+
 여러 PR을 한 파일로 보려면 `gh`를 설치하고 `gh auth login`으로 로그인해요. 키트 루트에서 `OWNER/REPO`를 내 저장소로 바꿔 실행해요. 열린 PR 전체와 최근 30일 안에 업데이트된 닫힌 PR을 위험도순으로 정리하고, 각 PR에 확인 질문을 붙여요.
 
 ```sh
@@ -81,6 +89,14 @@ Read `out/demo/REVIEW.md` for both PRs in risk order. Open `out/demo/pr-ui.html`
 1. Set `TARGET` to the root of your repository checkout and run `python3 setup.py "$TARGET" --apply`.
 2. Commit both installed files in the target repository and get them onto its default branch.
 3. Open or update a ready-for-review PR targeting the default branch. Actions applies `risk:low`, `risk:medium`, or `risk:high` and posts a comment review. Existing PRs need a supported event such as a reopen, a new commit, or a description edit.
+
+The review opens with the overall signal and risk score. The highest signal across risk, intent, architecture, tests, and inline findings sets the overall color. Inline findings are 🔴 blocking (bugs, security issues, or data loss), 🟠 suggestions, or ⚪ minor. **The merge gate requires passing CI on the current PR head and a 🟢 or 🟠 overall signal.** Without an API key, the same table shows risk and CI.
+
+To merge automatically after CI, run the command below with merge permissions and replace `OWNER/REPO`, `PR_NUMBER`, and `HEAD_SHA`. It posts the review, rechecks GitHub checks and statuses on the current head, and requests the merge from GitHub when eligible. A pending check or the absence of any confirmed success keeps the gate closed.
+
+```sh
+python3 kit/review.py github OWNER/REPO PR_NUMBER --head HEAD_SHA --post --merge-if-ready
+```
 
 To build a report, install `gh` and run `gh auth login`. From the kit checkout, replace `OWNER/REPO` with your repository. The report includes all open PRs and closed PRs updated in the last 30 days, with a review question for each.
 

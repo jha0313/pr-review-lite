@@ -11,7 +11,7 @@ import sys
 ROOT = Path(__file__).resolve().parent.parent
 REVIEW_CLI = ROOT / "kit" / "review.py"
 sys.path.insert(0, str(REVIEW_CLI.parent))
-from review import GRADES, ROUTES, diff_rows, review_md, safe_md
+from review import GRADES, ROUTES, diff_rows, inline_label, review_md, review_summary, safe_md
 
 
 CASES = [
@@ -112,7 +112,7 @@ def html_diff(file, comments):
             rows.append(f'<tr class="code-comments"><td colspan="4"><div class="comment-container">'
                         f'<article class="inline" id="inline-{index}" tabindex="-1">'
                         '<header><span class="avatar" aria-hidden="true">C</span>'
-                        '<strong>Codex 리뷰</strong><span class="source">예시 출력</span>'
+                        f'<strong>{e(inline_label(comment))}</strong><span class="source">예시 출력</span>'
                         f'<span class="mono">L{new}</span></header><p>{e(comment["body"])}</p>'
                         '</article></div></td></tr>')
     return (f'<article class="panel"><header class="panel-head"><code class="filename">{e(file["filename"])}</code>'
@@ -134,6 +134,9 @@ def html_page(pr, case, css):
         comment["line"]: (index, comment) for index, comment in enumerate(comments, 1)
         if comment["path"] == file["filename"]
     }) for file in pr["files"])
+    _, headline, rows = review_summary(risk, review, "passed")
+    summary_rows = "".join(f"<tr><th scope='row'>{e(label)}</th><td>{e(signal)}</td><td>{e(ko)}<br>{e(en)}</td></tr>"
+                           for label, signal, ko, en in rows)
     reasons = " · ".join(f"<strong>+{points}</strong> {e(label.split(' / ')[0])}"
                          for points, label in risk["reasons"])
     explanation = ("서버 결제 판정 경로가 바뀝니다." if grade == "high"
@@ -183,10 +186,19 @@ def html_page(pr, case, css):
     </aside>
     <div class="content">
       <section class="panel" id="conversation" aria-labelledby="review-title">
-        <header class="panel-head"><span class="avatar" aria-hidden="true">C</span><h2 id="review-title">Codex 리뷰</h2><span class="pill source">예시 출력</span></header>
+        <header class="panel-head"><span class="avatar" aria-hidden="true">C</span><h2 id="review-title">Codex 리뷰</h2><span class="pill source">예시 출력 · CI 통과 가정</span></header>
         <div class="panel-body review-grid">
-          <div><h3>의도</h3><p>{e(review["intent"])}</p></div>
-          <div><h3>아키텍처</h3><p>{e(review["architecture"])}</p></div>
+          <p><strong>{e(headline)}</strong></p>
+          <div class="review-table-wrap">
+            <table class="review-table">
+              <thead><tr><th>항목 / Item</th><th>신호 / Signal</th><th>이유 / Why</th></tr></thead>
+              <tbody>{summary_rows}</tbody>
+            </table>
+          </div>
+          <details><summary>의도·아키텍처 / Details</summary>
+            <p><strong>의도 / Intent</strong> · {e(review["intent"])}</p>
+            <p><strong>아키텍처 / Architecture</strong> · {e(review["architecture"])}</p>
+          </details>
           <a class="summary-link" href="#inline-1">인라인 코멘트 {len(comments)}개 보기 ↓</a>
         </div>
       </section>
@@ -207,11 +219,11 @@ def markdown_page(pr, case, observations):
         f"# #{pr['number']} {pr['title']}", "",
         f"로컬 Tiny Store · `{pr['base']['ref']}` ← `{pr['head']['ref']}`",
         f"base `{pr['base']['sha']}` · head `{pr['head']['sha']}`",
-        "", review_md(pr["risk"], pr["review"], pr["review_source"]), "",
+        "", review_md(pr["risk"], pr["review"], pr["review_source"] + " · CI 통과 가정 / CI pass assumed", "passed"), "",
         "## 인라인 코멘트 · 예시 출력", "",
     ]
     for comment in pr["review"]["comments"]:
-        lines += [f"- `{comment['path']}:{comment['line']}` · {safe_md(comment['body'])}"]
+        lines += [f"- `{comment['path']}:{comment['line']}` · **{inline_label(comment)}** · {safe_md(comment['body'])}"]
     if case["slug"] == "payment":
         lines += ["", "## 로컬 경계값 실행 결과", "", *[f"- {row}" for row in observations]]
     for file in pr["files"]:
