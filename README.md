@@ -1,5 +1,8 @@
 # PR Review Lite
 
+> 이 키트는 이제 [jha0313/skills_repo의 `pr-review-lite/`](https://github.com/jha0313/skills_repo/tree/main/pr-review-lite)에서 관리해요.
+> PR Review Lite is now maintained in [`jha0313/skills_repo/pr-review-lite`](https://github.com/jha0313/skills_repo/tree/main/pr-review-lite).
+
 열린 PR과 최근에 업데이트된 닫힌 PR을 하나의 `REVIEW.md`에 모아요. GitHub Actions에서 위험 점수와 등급을 게시하고, Codex를 설정하면 의도·영향받는 아키텍처·변경 줄에 대한 코멘트도 달아요.
 
 [한국어](#한국어) · [English](#english)
