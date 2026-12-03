@@ -21,9 +21,13 @@ HUNK = re.compile(r"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@")
 
 
 def command(args, *, data=None):
-    return subprocess.run(
-        args, input=data, capture_output=True, check=True,
-    ).stdout
+    try:
+        return subprocess.run(
+            args, input=data, capture_output=True, check=True,
+        ).stdout
+    except FileNotFoundError as error:
+        program = "GitHub CLI (gh)" if args[0] == "gh" else "Git"
+        raise ValueError(f"{program} was not found. Install it and add it to PATH.") from error
 
 
 def git(repo, *args):
@@ -31,12 +35,20 @@ def git(repo, *args):
 
 
 def local_pr(repo, base, head, number, title, body):
-    base_sha, head_sha = [
-        git(repo, "rev-parse", "--verify", "--end-of-options", f"{ref}^{{commit}}")
-        .decode().strip()
-        for ref in (base, head)
-    ]
-    merge_base = git(repo, "merge-base", base_sha, head_sha).decode().strip()
+    refs = []
+    for option, ref in (("--base", base), ("--head", head)):
+        try:
+            resolved = git(repo, "rev-parse", "--verify", "--end-of-options", f"{ref}^{{commit}}")
+        except subprocess.CalledProcessError as error:
+            raise ValueError(f"Could not resolve {option}. Check the local repository path and commit or branch name.") from error
+        refs.append(resolved.decode().strip())
+    base_sha, head_sha = refs
+    try:
+        merge_base = git(repo, "merge-base", base_sha, head_sha).decode().strip()
+    except subprocess.CalledProcessError as error:
+        raise ValueError("Base and head need a shared commit. Check the branches and fetch missing history.") from error
+    if title is None:
+        title = git(repo, "log", "-1", "--format=%s", head_sha).decode("utf-8", errors="replace").strip() or head
     comparison = (merge_base, head_sha)
     diff_options = ("--no-ext-diff", "--no-textconv", "--no-renames", "--no-color")
     stats = git(repo, "diff", *diff_options, "--numstat", "-z", *comparison, "--")
@@ -390,7 +402,7 @@ def main():
     local.add_argument("--base", required=True)
     local.add_argument("--head", required=True)
     local.add_argument("--number", type=int, default=1)
-    local.add_argument("--title", required=True)
+    local.add_argument("--title", help="PR title (defaults to the head commit subject)")
     local.add_argument("--body", default="")
     local.add_argument("--fixture", type=Path, help="use example Codex output without network")
     md = actions.add_parser("review-md", help="write one report for open and recent PRs")
@@ -418,12 +430,23 @@ def main():
                 parser.error("--days must be nonnegative")
             prs = ([json.loads(path.read_text()) for path in args.local_json]
                    if args.local_json else read_recent(args.repo, args.days))
-            args.out.write_text(report(prs), encoding="utf-8")
+            content = report(prs)
+            try:
+                args.out.write_text(content, encoding="utf-8")
+            except OSError:
+                sys.exit("Could not write REVIEW.md. Check that --out names a file in an existing, writable directory.")
         else:
             github_review(args.repo, args.number, args.head, post=args.post)
     except subprocess.CalledProcessError as error:
-        sys.exit(f"{error.cmd[0]} failed (exit {error.returncode}).")
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        if error.cmd[0] == "gh":
+            sys.exit(f"GitHub request failed (exit {error.returncode}). Check owner/repo, the PR number, "
+                     "and repository access with gh auth status. Posting requires write access.")
+        sys.exit(f"Git could not read the diff (exit {error.returncode}). Check the checkout and its commit history.")
+    except ValueError as error:
+        sys.exit(str(error))
+    except OSError:
+        sys.exit("Could not read an input file. Check that the snapshot or fixture exists and is readable.")
+    except (KeyError, TypeError, AttributeError):
         sys.exit("Review could not finish. Check the PR snapshot, inputs and API access.")
 
 

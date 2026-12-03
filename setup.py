@@ -13,18 +13,23 @@ FILES = {
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("target", type=Path)
+    parser.add_argument("target", type=Path, help="root of the Git checkout to install into")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--dry-run", action="store_true", help="preview (default)")
     mode.add_argument("--apply", action="store_true", help="write only the listed files")
     args = parser.parse_args()
     root = args.target.resolve()
-    checked = subprocess.run(
-        ["git", "-C", str(root), "rev-parse", "--show-toplevel"],
-        check=False, capture_output=True, text=True,
-    )
+    if not root.is_dir():
+        parser.error("Target directory does not exist. Pass a local checkout path or run git init <target> first.")
+    try:
+        checked = subprocess.run(
+            ["git", "-C", str(root), "rev-parse", "--show-toplevel"],
+            check=False, capture_output=True, text=True,
+        )
+    except FileNotFoundError:
+        parser.error("Git was not found. Install Git and add it to PATH.")
     if checked.returncode or Path(checked.stdout.strip()).resolve() != root:
-        parser.error("Target must be the root of a local Git checkout.")
+        parser.error("Pass the repository root. For a new directory, run git init <target> first.")
     pending = {}
     for relative, source in FILES.items():
         dest = root / relative
@@ -34,7 +39,7 @@ def main():
         if any(parent.exists() and not parent.is_dir() for parent in (dest.parent, dest.parent.parent)):
             parser.error(f"Expected a directory for {relative}")
         if dest.exists() and (not dest.is_file() or dest.read_bytes() != content):
-            parser.error(f"Destination already differs: {relative}")
+            parser.error(f"Destination already differs: {relative}. Compare it with kit/{source} before retrying.")
         if not dest.exists():
             pending[dest] = content
         print(f"{'WRITE' if dest in pending else 'KEEP'} {relative}")
